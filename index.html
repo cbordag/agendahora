@@ -132,7 +132,6 @@
       padding: 6px 12px;
       font-size: 0.8rem;
       cursor: pointer;
-      transition: background 0.15s ease;
     }
 
     .chip:hover {
@@ -140,7 +139,7 @@
     }
 
     .chat-log {
-      height: 270px;
+      height: 280px;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
@@ -189,11 +188,6 @@
       font-size: 0.92rem;
     }
 
-    input:focus {
-      outline: 2px solid rgba(11, 114, 133, 0.25);
-      border-color: var(--primary);
-    }
-
     button {
       padding: 10px 16px;
       border-radius: 8px;
@@ -218,10 +212,6 @@
       background: var(--surface-soft);
       color: var(--text);
       border: 1px solid var(--border);
-    }
-
-    button.secondary:hover:not(:disabled) {
-      background: #dcebf5;
     }
 
     .table-wrap {
@@ -273,26 +263,25 @@
         <h2>Asistente de Búsqueda y Agendamiento</h2>
       </div>
 
-      <div class="quick-prompts" aria-label="Consultas rápidas">
-        <button type="button" class="chip" data-prompt="Buscar horas de medicina general económicas en centros de salud">Medicina general económica</button>
-        <button type="button" class="chip" data-prompt="Agregar seguimiento para comparar disponibilidad de hora dermatológica">Seguimiento dermatología</button>
-        <button type="button" class="chip" data-prompt="Listar todas mis horas y gestiones médicas pendientes">Ver gestiones</button>
+      <div class="quick-prompts">
+        <button type="button" class="chip" data-prompt="Busca centros médicos y valores de medicina general en Santiago">Medicina general</button>
+        <button type="button" class="chip" data-prompt="Agrega una tarea para buscar hora de dermatología con prioridad alta">Guardar seguimiento</button>
+        <button type="button" class="chip" data-prompt="Lista todas mis gestiones médicas guardadas">Ver gestiones</button>
       </div>
 
       <div id="chatLog" class="chat-log">
-        <div class="msg agent">Consulta clínica lista. Indícame qué especialidad, centro de salud o gestión de hora médica quieres revisar o registrar.</div>
+        <div class="msg agent">Consulta clínica lista. Pregúntame por especialidades o centros de salud en la web, o pídeme guardar o listar gestiones en tu planilla.</div>
       </div>
 
-      <form id="chatForm" class="row">
+      <div class="row">
         <input
           id="msgInput"
           type="text"
-          placeholder="Ej: Buscar hora de traumatología o registrar control en clínica..."
+          placeholder="Ej: Busca centros médicos para dermatología o agrega tarea de control médico..."
           autocomplete="off"
-          required
         />
-        <button id="sendBtn" type="submit">Consultar</button>
-      </form>
+        <button id="sendBtn" type="button">Consultar</button>
+      </div>
       <div id="statusText" class="muted" style="margin-top: 8px;"></div>
     </section>
 
@@ -312,7 +301,7 @@
             </tr>
           </thead>
           <tbody id="tasksBody">
-            <tr><td colspan="4" class="muted">Cargando registros...</td></tr>
+            <tr><td colspan="4" class="muted">Sin datos cargados aún.</td></tr>
           </tbody>
         </table>
       </div>
@@ -323,7 +312,6 @@
     const API_URL = 'https://script.google.com/macros/s/AKfycby6pMjWxw9L1KSjksaalhdcP1NyiF6PhdAwG-5yrNXjPtIDTUcTjVTCaJ7nmEpauHMhlA/exec';
 
     const chatLog = document.getElementById('chatLog');
-    const chatForm = document.getElementById('chatForm');
     const msgInput = document.getElementById('msgInput');
     const sendBtn = document.getElementById('sendBtn');
     const statusText = document.getElementById('statusText');
@@ -332,3 +320,102 @@
 
     function appendMsg(text, sender) {
       const div = document.createElement('div');
+      div.className = `msg ${sender}`;
+      div.textContent = text;
+      chatLog.appendChild(div);
+      chatLog.scrollTop = chatLog.scrollHeight;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '').replace(/[&<>"']/g, s => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[s]));
+    }
+
+    async function sendMessage(message) {
+      const clean = (message || '').trim();
+      if (!clean) return;
+
+      appendMsg(clean, 'user');
+      msgInput.value = '';
+      sendBtn.disabled = true;
+      statusText.textContent = 'Buscando y consultando al agente...';
+
+      try {
+        const res = await fetch(API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ message: clean })
+        });
+        const raw = await res.text();
+        let data;
+        try {
+          data = JSON.parse(raw);
+        } catch (_) {
+          throw new Error(`Respuesta no JSON (${res.status}): ${raw.slice(0, 200)}`);
+        }
+
+        if (data.error) {
+          appendMsg(`Error: ${data.error}`, 'agent');
+        } else {
+          appendMsg(data.reply || 'Sin respuesta', 'agent');
+          await loadTasks();
+        }
+      } catch (err) {
+        console.error('Error en sendMessage:', err);
+        appendMsg(`Error: ${err.message}`, 'agent');
+      } finally {
+        sendBtn.disabled = false;
+        statusText.textContent = '';
+        msgInput.focus();
+      }
+    }
+
+    async function loadTasks() {
+      tasksBody.innerHTML = '<tr><td colspan="4" class="muted">Cargando registros...</td></tr>';
+      try {
+        const res = await fetch(API_URL);
+        const raw = await res.text();
+        let data;
+        try {
+          data = JSON.parse(raw);
+        } catch (_) {
+          throw new Error(`Respuesta no JSON (${res.status}): ${raw.slice(0, 200)}`);
+        }
+
+        const tasks = data.tasks || [];
+        if (!tasks.length) {
+          tasksBody.innerHTML = '<tr><td colspan="4" class="muted">No hay horas ni gestiones médicas registradas.</td></tr>';
+          return;
+        }
+        tasksBody.innerHTML = tasks.map(t => `
+          <tr>
+            <td>${escapeHtml(t.id)}</td>
+            <td>${escapeHtml(t.titulo)}</td>
+            <td>${escapeHtml(t.prioridad)}</td>
+            <td>${escapeHtml(t.estado)}</td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        console.error('Error en loadTasks:', err);
+        tasksBody.innerHTML = `<tr><td colspan="4" class="muted">Error al cargar registros: ${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    document.querySelectorAll('.chip').forEach(btn => {
+      btn.addEventListener('click', () => sendMessage(btn.dataset.prompt));
+    });
+
+    sendBtn.addEventListener('click', () => sendMessage(msgInput.value));
+    msgInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        sendMessage(msgInput.value);
+      }
+    });
+
+    refreshBtn.addEventListener('click', loadTasks);
+    loadTasks();
+  </script>
+</body>
+</html>
